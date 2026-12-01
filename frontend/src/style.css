@@ -1,0 +1,136 @@
+:root {
+  font-family: "Segoe UI", sans-serif;
+  color: #242328;
+  background: #f6f3eb;
+  font-synthesis: none;
+  line-height: 1.55;
+  --ink: #242328;
+  --line: #c9c4b8;
+  --paper: #fffcf5;
+  --accent: #c4f05c;
+  --violet: #d3cbff;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  background-image: linear-gradient(#2423280b 1px, transparent 1px), linear-gradient(90deg, #2423280b 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: .8rem max(1.25rem, calc((100% - 68rem) / 2));
+  border-bottom: 1px solid var(--ink);
+  background: var(--paper);
+}
+.brand { display: flex; align-items: center; gap: .75rem; font-size: 1.15rem; font-weight: 800; letter-spacing: -.025em; }
+.brand-mark, .agent-mark {
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  font: 700 .85rem ui-monospace, Consolas, monospace;
+}
+.brand-mark { background: var(--ink); color: var(--accent); }
+.mode, .status {
+  padding: .2rem .65rem;
+  border: 1px solid currentColor;
+  font: 600 .85rem/1.5 ui-monospace, Consolas, monospace;
+}
+.mode { background: var(--accent); }
+main { max-width: 70.5rem; margin: 0 auto; padding: clamp(1.5rem, 5vw, 4rem) 1.25rem 3rem; }
+.intro {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: clamp(1.25rem, 4vw, 3rem);
+  margin-bottom: 1.4rem;
+  border: 1px solid var(--ink);
+  background: var(--violet);
+  box-shadow: .35rem .35rem 0 var(--ink);
+}
+.intro-copy { max-width: 75%; }
+h1, h2, p { margin: 0; }
+h1 { font-size: clamp(2.2rem, 6vw, 4.65rem); letter-spacing: -.065em; line-height: 1.02; text-wrap: balance; }
+.intro p { margin-top: .9rem; }
+.signal {
+  position: absolute;
+  z-index: -1;
+  inset: -35% -2rem -35% auto;
+  width: min(27%, 16rem);
+  display: flex;
+  gap: .55rem;
+  transform: skewX(-23deg);
+}
+.signal span { flex: 1; background: var(--ink); }
+.signal span:nth-child(2) { background: var(--accent); }
+.workspace { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(16rem, 1fr); gap: 1.25rem; align-items: start; }
+.panel {
+  background: var(--paper);
+  border: 1px solid var(--ink);
+  padding: clamp(1.15rem, 3vw, 2rem);
+  overflow-wrap: anywhere;
+}
+aside.panel { background: var(--ink); color: var(--paper); }
+h2 { font-size: 1.25rem; margin-bottom: 1.25rem; letter-spacing: -.025em; }
+form, .field { display: grid; gap: .5rem; }
+form { gap: 1.2rem; }
+label { font-weight: 650; }
+input, textarea, button { font: inherit; }
+input, textarea {
+  width: 100%;
+  padding: .75rem .85rem;
+  border: 1px solid #817a70;
+  border-radius: 0;
+  color: inherit;
+  background: #f7f4ed;
+}
+input { font-family: ui-monospace, Consolas, monospace; }
+input::placeholder, textarea::placeholder { color: #625e56; opacity: 1; }
+textarea { resize: vertical; }
+[aria-invalid="true"] { border-color: #b51a36; }
+.error { color: #a5142e; }
+button {
+  justify-self: start;
+  border: 1px solid var(--ink);
+  background: var(--accent);
+  color: var(--ink);
+  padding: .7rem 1.15rem;
+  font-weight: 750;
+  box-shadow: .2rem .2rem 0 var(--ink);
+  cursor: pointer;
+}
+button:hover { background: var(--violet); }
+button.secondary { margin-top: 1.2rem; background: var(--paper); }
+button.secondary:hover { background: var(--violet); }
+:focus-visible { outline: 2px solid #623fc8; outline-offset: 3px; }
+.agents { list-style: none; padding: 0; margin: 0; }
+.agent { position: relative; display: flex; align-items: flex-start; gap: .85rem; padding-bottom: 1.3rem; }
+.agent:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  width: 1px;
+  inset: 2.5rem auto 0 1.25rem;
+  background: #77727f;
+}
+.agent:last-child { padding-bottom: 0; }
+.agent-mark { flex: 0 0 2.5rem; background: var(--violet); color: var(--ink); }
+.agent:nth-child(2) .agent-mark { background: var(--accent); }
+.agent:nth-child(3) .agent-mark { background: #ffc9ad; }
+.agent-info small, .progress-card small { display: block; font-size: .875rem; }
+.agent-info small { color: #ddd6e2; }
+.status { display: inline-block; margin-top: .4rem; }
+.status[data-active="true"] { background: var(--accent); color: var(--ink); }
+.repository { color: #5636a5; font-family: ui-monospace, Consolas, monospace; }
+.description { margin-top: .65rem; white-space: pre-wrap; }
+.progress-card { background: #ece7fc; border: 1px solid var(--line); margin-top: 1.2rem; padding: .9rem; }
+.progress-card p { font-weight: 750; }
+progress { display: block; width: 100%; margin: .5rem 0; accent-color: #5636a5; }
+@media (max-width: 700px) {
+  .workspace { grid-template-columns: minmax(0, 1fr); }
+  .intro-copy { max-width: 85%; }
+  .signal { inset-inline-end: -3rem; opacity: .65; }
+}
