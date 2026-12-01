@@ -74,8 +74,13 @@ function App() {
       </header>
       <main>
         <div className="intro">
-          <h1 tabIndex="-1" ref={heading}>{task ? 'Выполнение задачи' : 'Новая задача'}</h1>
-          <p>{task ? 'Следите за работой команды по этапам.' : 'Укажите публичный репозиторий GitHub и опишите изменение.'}</p>
+          <div className="intro-copy">
+            <h1 tabIndex="-1" ref={heading}>{task ? 'Выполнение задачи' : 'Новая задача'}</h1>
+            <p>{task ? 'Следите за работой команды по этапам.' : 'Укажите публичный репозиторий GitHub и опишите изменение.'}</p>
+          </div>
+          <div className="signal" aria-hidden="true">
+            <span /><span /><span />
+          </div>
         </div>
         <div className="workspace">
           <section className="panel" aria-labelledby="task-heading">
@@ -117,7 +122,7 @@ function App() {
             )}
           </section>
           <aside className="panel" aria-labelledby="team-heading">
-            <h2 id="team-heading">Команда</h2>
+            <h2 id="team-heading">Маршрут задачи</h2>
             <ol className="agents">
               {agents.map((agent, index) => {
                 const status = task ? stage.states[index] : null
