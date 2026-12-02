@@ -134,3 +134,12 @@ progress { display: block; width: 100%; margin: .5rem 0; accent-color: #5636a5; 
   .intro-copy { max-width: 85%; }
   .signal { inset-inline-end: -3rem; opacity: .65; }
 }
+button:disabled { opacity: .65; cursor: wait; }
+.result { margin-top: 1.5rem; border-top: 1px solid var(--line); padding-top: 1rem; }
+.result pre {
+  max-height: 28rem;
+  overflow: auto;
+  padding: .8rem;
+  color: var(--paper);
+  background: var(--ink);
+}
