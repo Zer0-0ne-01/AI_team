@@ -5,8 +5,17 @@ from app.main import create_app
 from app.schemas import TaskStatus
 
 
+class RecordingOrchestrator:
+    def __init__(self):
+        self.task_ids = []
+
+    def run(self, task_id):
+        self.task_ids.append(task_id)
+
+
 def make_client(tmp_path):
     app = create_app(Settings(database_path=tmp_path / "tasks.sqlite3", cors_origins=()))
+    app.state.orchestrator = RecordingOrchestrator()
     return TestClient(app)
 
 
@@ -37,6 +46,7 @@ def test_create_task_and_get_persisted_status(tmp_path):
     assert fetched.status_code == 200
     assert fetched.json()["task_id"] == task_id
     assert fetched.json()["status"] == "created"
+    assert client.app.state.orchestrator.task_ids == [task_id]
 
 
 def test_rejects_non_github_or_malformed_repository_urls(tmp_path):

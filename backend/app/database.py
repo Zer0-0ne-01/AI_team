@@ -13,6 +13,7 @@ class Database:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         connection = sqlite3.connect(self.path, timeout=5)
         connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
         try:
             yield connection
             connection.commit()
@@ -41,6 +42,18 @@ class Database:
                     development_result TEXT,
                     review_result TEXT,
                     error TEXT
+                )
+                """
+            )
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS task_agent_runs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+                    agent TEXT NOT NULL CHECK (agent IN ('analyst', 'developer', 'reviewer')),
+                    iteration INTEGER NOT NULL CHECK (iteration >= 0),
+                    result TEXT NOT NULL,
+                    created_at TEXT NOT NULL
                 )
                 """
             )

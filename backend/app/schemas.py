@@ -89,6 +89,19 @@ class ReviewResult(StrictModel):
     required_changes: list[str] = Field(default_factory=list)
 
 
+class AgentName(str, Enum):
+    ANALYST = "analyst"
+    DEVELOPER = "developer"
+    REVIEWER = "reviewer"
+
+
+class AgentRun(StrictModel):
+    agent: AgentName
+    iteration: int
+    result: AnalysisResult | DevelopmentResult | ReviewResult
+    created_at: datetime
+
+
 class AgentError(StrictModel):
     code: str
     message: str
@@ -158,6 +171,7 @@ class TaskResultResponse(StrictModel):
     analysis: AnalysisResult | None = None
     development: DevelopmentResult | None = None
     review: ReviewResult | None = None
+    agent_runs: list[AgentRun] = Field(default_factory=list)
     error: AgentError | None = None
 
 
