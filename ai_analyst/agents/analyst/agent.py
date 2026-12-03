@@ -5,9 +5,8 @@
 import json
 from typing import Protocol
 
-from backend.agents.analyst.prompts import ANALYST_SYSTEM_PROMPT
-from backend.agents.analyst.schemas import AnalystInput, AnalysisResult
-
+from ai_analyst.agents.analyst.prompts import ANALYST_SYSTEM_PROMPT
+from ai_analyst.agents.analyst.schemas import AnalystInput, AnalysisResult
 
 class LLMClient(Protocol):
     """Интерфейс клиента для взаимодействия с языковой моделью."""

@@ -1,11 +1,10 @@
-
 """Тесты для проверки работы ИИ-агента-аналитика."""
 
 import asyncio
 import unittest
 
-from backend.agents.analyst.agent import AnalystAgent
-from backend.agents.analyst.schemas import AnalystInput
+from ai_analyst.agents.analyst.agent import AnalystAgent
+from ai_analyst.agents.analyst.schemas import AnalystInput
 
 
 class FakeLLMClient:
