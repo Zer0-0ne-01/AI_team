@@ -239,6 +239,50 @@ class TestAnalystAgent(unittest.TestCase):
             "auth.py",
         )
 
+    def test_analysis_does_not_modify_repository(self):
+        """Проверяет, что анализ не изменяет исходные файлы репозитория."""
+
+        original_files = {
+            file.path: file.content
+            for file in self.repository.files
+        }
+
+        fake_response = """
+        {
+            "task_summary": "Добавить авторизацию.",
+            "repository_summary": "Python-проект.",
+            "relevant_files": [
+                {
+                    "path": "auth.py",
+                    "reason": "Файл содержит логику авторизации."
+                }
+            ],
+            "implementation_plan": [
+                "Изучить текущую реализацию.",
+                "Добавить необходимые изменения."
+            ],
+            "acceptance_criteria": [
+                "Авторизация работает корректно."
+            ],
+            "risks": []
+        }
+        """
+
+        fake_client = FakeLLMClient(fake_response)
+        agent = AnalystAgent(llm_client=fake_client)
+
+        agent.analyze(
+            "Добавить авторизацию.",
+            self.repository,
+        )
+
+        current_files = {
+            file.path: file.content
+            for file in self.repository.files
+        }
+
+        self.assertEqual(original_files, current_files)
+
     def test_invalid_response(self):
         """Проверяет обработку некорректного ответа языковой модели."""
 
@@ -279,6 +323,137 @@ class TestAnalystAgent(unittest.TestCase):
             result["task_summary"],
             "Добавить авторизацию.",
         )
+
+    def test_timeout_error(self):
+        """Проверяет передачу ошибки таймаута от языковой модели."""
+
+        class TimeoutLLMClient:
+            def complete(self, messages: list[dict[str, str]]) -> str:
+                raise TimeoutError(
+                    "Превышено время ожидания ответа."
+                )
+
+        agent = AnalystAgent(llm_client=TimeoutLLMClient())
+
+        with self.assertRaises(TimeoutError):
+            agent.analyze(
+                "Добавить авторизацию.",
+                self.repository,
+            )
+
+    def test_provider_error(self):
+        """Проверяет передачу ошибки провайдера языковой модели."""
+
+        class ProviderErrorLLMClient:
+            def complete(self, messages: list[dict[str, str]]) -> str:
+                raise RuntimeError(
+                    "Ошибка подключения к провайдеру."
+                )
+
+        agent = AnalystAgent(llm_client=ProviderErrorLLMClient())
+
+        with self.assertRaisesRegex(
+            RuntimeError,
+            "Ошибка подключения к провайдеру",
+        ):
+            agent.analyze(
+                "Добавить авторизацию.",
+                self.repository,
+            )
+
+    def test_task_type_analysis(self):
+        """Проверяет отражение типа задачи в её описании."""
+
+        fake_response = """
+        {
+            "task_summary": "Исправление ошибки авторизации: пользователь не может войти в систему.",
+            "repository_summary": "Python-проект.",
+            "relevant_files": [],
+            "implementation_plan": [
+                "Изучить текущую логику авторизации.",
+                "Найти и исправить причину ошибки."
+            ],
+            "acceptance_criteria": [
+                "Пользователь может войти с корректными данными."
+            ],
+            "risks": []
+        }
+        """
+
+        fake_client = FakeLLMClient(fake_response)
+        agent = AnalystAgent(llm_client=fake_client)
+
+        result = agent.analyze(
+            "Исправить ошибку авторизации.",
+            self.repository,
+        )
+
+        self.assertIn("Исправление ошибки", result["task_summary"])
+
+    def test_task_constraints_analysis(self):
+        """Проверяет отражение ограничений пользователя в результате."""
+
+        fake_response = """
+        {
+            "task_summary": "Добавить авторизацию без сторонних библиотек.",
+            "repository_summary": "Python-проект.",
+            "relevant_files": [],
+            "implementation_plan": [
+                "Реализовать авторизацию средствами Python."
+            ],
+            "acceptance_criteria": [
+                "Авторизация работает без сторонних библиотек."
+            ],
+            "risks": []
+        }
+        """
+
+        fake_client = FakeLLMClient(fake_response)
+        agent = AnalystAgent(llm_client=fake_client)
+
+        result = agent.analyze(
+            "Добавить авторизацию без сторонних библиотек.",
+            self.repository,
+        )
+
+        result_text = " ".join(
+            [
+                result["task_summary"],
+                *result["acceptance_criteria"],
+            ]
+        )
+
+        self.assertIn("без сторонних библиотек", result_text)
+
+    def test_task_ambiguity_analysis(self):
+        """Проверяет отражение неоднозначностей задачи."""
+
+        fake_response = """
+        {
+            "task_summary": "Добавить уведомления пользователям.",
+            "repository_summary": "Python-проект.",
+            "relevant_files": [],
+            "implementation_plan": [
+                "Уточнить способ отправки уведомлений.",
+                "После уточнения реализовать уведомления."
+            ],
+            "acceptance_criteria": [],
+            "risks": [
+                "Не указан способ отправки уведомлений: электронная почта, SMS или уведомления внутри приложения."
+            ]
+        }
+        """
+
+        fake_client = FakeLLMClient(fake_response)
+        agent = AnalystAgent(llm_client=fake_client)
+
+        result = agent.analyze(
+            "Добавить уведомления пользователям.",
+            self.repository,
+        )
+
+        self.assertTrue(result["risks"])
+        self.assertIn("Не указан способ", result["risks"][0])
 
 
 if __name__ == "__main__":
