@@ -1,4 +1,3 @@
-
 """Модели данных для ИИ-агента-аналитика."""
 
 from pydantic import BaseModel, Field, field_validator
