@@ -4,8 +4,9 @@ from typing import TypeVar
 
 from pydantic import BaseModel, ValidationError
 
-from app.agents import Analyst, Developer, Reviewer
+from app.agents import AgentResponseError, Analyst, Developer, Reviewer
 from app.integrations.github import GitHubRepositoryClient, RepositoryFetchError
+from app.integrations.llm import LLMProviderError
 from app.repositories.tasks import TaskRepository
 from app.schemas import (
     AgentError,
@@ -45,29 +46,52 @@ class TaskOrchestrator:
                 logger.error("Cannot orchestrate unknown task %s", task_id)
                 return
 
+            logger.info("Starting task %s", task_id)
             stage = "repository"
+            logger.info("Fetching repository for task %s", task_id)
             self.tasks.transition(task_id, TaskStatus.FETCHING_REPOSITORY)
             repository = self.repositories.fetch(task.repository_url)
+            logger.info(
+                "Fetched repository for task %s: %d files selected from %d tree entries",
+                task_id,
+                len(repository.files),
+                len(repository.tree),
+            )
 
             stage = AgentName.ANALYST.value
+            logger.info("Running %s for task %s", stage, task_id)
             self.tasks.transition(task_id, TaskStatus.ANALYZING)
             analysis = self._validate_result(
                 self.analyst.analyze(task.prompt, repository),
                 AnalysisResult,
             )
             self.tasks.record_agent_run(task_id, AgentName.ANALYST, 0, analysis)
+            logger.info("Completed %s for task %s", stage, task_id)
 
             stage = AgentName.DEVELOPER.value
+            logger.info("Running %s for task %s", stage, task_id)
             self.tasks.transition(task_id, TaskStatus.DEVELOPING)
             development = self._validate_result(
-                self.developer.develop(task.prompt, analysis, repository, None),
+                self.developer.develop(task.prompt, analysis, repository, None, None),
                 DevelopmentResult,
             )
             self.tasks.record_agent_run(task_id, AgentName.DEVELOPER, 0, development)
+            logger.info(
+                "Completed %s for task %s: %d changed files",
+                stage,
+                task_id,
+                len(development.changed_files),
+            )
 
             previous_review: ReviewResult | None = None
             for review_iteration in range(MAX_REVISION_ITERATIONS + 1):
                 stage = AgentName.REVIEWER.value
+                logger.info(
+                    "Running %s for task %s (iteration %d)",
+                    stage,
+                    task_id,
+                    review_iteration,
+                )
                 self.tasks.transition(task_id, TaskStatus.REVIEWING)
                 review = self._validate_result(
                     self.reviewer.review(task.prompt, analysis, development, previous_review),
@@ -77,17 +101,42 @@ class TaskOrchestrator:
 
                 if review.status == ReviewStatus.APPROVED:
                     self.tasks.transition(task_id, TaskStatus.COMPLETED)
+                    logger.info("Task %s completed after approved review", task_id)
                     return
                 if review.status == ReviewStatus.REJECTED or review_iteration == MAX_REVISION_ITERATIONS:
                     self.tasks.transition(task_id, TaskStatus.COMPLETED_WITH_WARNINGS)
+                    logger.warning(
+                        "Task %s completed with warnings after review status %s at iteration %d",
+                        task_id,
+                        review.status.value,
+                        review_iteration,
+                    )
                     return
 
+                logger.info(
+                    "Reviewer requested changes for task %s; starting revision %d",
+                    task_id,
+                    review_iteration + 1,
+                )
                 self.tasks.transition(task_id, TaskStatus.REVISION)
                 stage = AgentName.DEVELOPER.value
+                logger.info("Running %s revision for task %s", stage, task_id)
                 self.tasks.transition(task_id, TaskStatus.DEVELOPING)
                 development = self._validate_result(
-                    self.developer.develop(task.prompt, analysis, repository, review),
+                    self.developer.develop(
+                        task.prompt,
+                        analysis,
+                        repository,
+                        review,
+                        development,
+                    ),
                     DevelopmentResult,
+                )
+                logger.info(
+                    "Completed %s revision for task %s: %d changed files",
+                    stage,
+                    task_id,
+                    len(development.changed_files),
                 )
                 self.tasks.record_agent_run(
                     task_id,
@@ -109,7 +158,17 @@ class TaskOrchestrator:
                     details={"stage": stage},
                 ),
             )
-        except ValidationError:
+        except LLMProviderError:
+            logger.exception("AI provider request failed for task %s during %s", task_id, stage)
+            self._fail(
+                task_id,
+                AgentError(
+                    code="agent_provider_failed",
+                    message="An AI provider request failed.",
+                    details={"stage": stage},
+                ),
+            )
+        except (ValidationError, AgentResponseError):
             logger.exception("Agent returned an invalid response for task %s during %s", task_id, stage)
             self._fail(
                 task_id,

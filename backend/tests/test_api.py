@@ -1,8 +1,18 @@
 from fastapi.testclient import TestClient
 
+from app.agents import AnalystAgent, DeveloperAgent, ReviewerAgent
 from app.config import Settings
 from app.main import create_app
 from app.schemas import TaskStatus
+
+
+def test_app_wires_real_agent_implementations(tmp_path):
+    app = create_app(Settings(database_path=tmp_path / "tasks.sqlite3", cors_origins=()))
+    orchestrator = app.state.orchestrator
+
+    assert isinstance(orchestrator.analyst, AnalystAgent)
+    assert isinstance(orchestrator.developer, DeveloperAgent)
+    assert isinstance(orchestrator.reviewer, ReviewerAgent)
 
 
 class RecordingOrchestrator:
