@@ -1,5 +1,6 @@
 from app.database import Database
 from app.integrations.github import RepositoryFile, RepositorySnapshot
+from app.integrations.llm import LLMProviderError
 from app.repositories.tasks import TaskRepository
 from app.schemas import (
     AgentName,
@@ -38,9 +39,11 @@ class FakeAnalyst:
 class FakeDeveloper:
     def __init__(self):
         self.previous_reviews = []
+        self.previous_developments = []
 
-    def develop(self, prompt, analysis, repository, previous_review):
+    def develop(self, prompt, analysis, repository, previous_review, previous_development=None):
         self.previous_reviews.append(previous_review)
+        self.previous_developments.append(previous_development)
         return DevelopmentResult(summary="Implementation", changed_files=["app.py"], diff="diff")
 
 
@@ -106,6 +109,7 @@ def test_orchestrator_persists_results_and_completes_after_approval(tmp_path):
         AgentName.REVIEWER,
     ]
     assert developer.previous_reviews == [None]
+    assert developer.previous_developments == [None]
     assert reviewer.previous_reviews == [None]
 
 
@@ -120,9 +124,32 @@ def test_orchestrator_limits_revision_cycles_to_two(tmp_path):
     result = tasks.get_result(task.task_id)
     assert result.status == TaskStatus.COMPLETED_WITH_WARNINGS
     assert len(developer.previous_reviews) == 3
+    assert developer.previous_developments == [
+        None,
+        result.agent_runs[1].result,
+        result.agent_runs[3].result,
+    ]
     assert [run.iteration for run in result.agent_runs if run.agent == AgentName.DEVELOPER] == [0, 1, 2]
     assert [run.iteration for run in result.agent_runs if run.agent == AgentName.REVIEWER] == [0, 1, 2]
     assert reviewer.previous_reviews == [None, result.agent_runs[2].result, result.agent_runs[4].result]
+
+
+def test_orchestrator_completes_with_warnings_when_reviewer_rejects(tmp_path):
+    tasks, task, orchestrator, developer, _ = create_orchestrator(
+        tmp_path,
+        [ReviewStatus.REJECTED],
+    )
+
+    orchestrator.run(task.task_id)
+
+    result = tasks.get_result(task.task_id)
+    assert result.status == TaskStatus.COMPLETED_WITH_WARNINGS
+    assert len(developer.previous_reviews) == 1
+    assert [run.agent for run in result.agent_runs] == [
+        AgentName.ANALYST,
+        AgentName.DEVELOPER,
+        AgentName.REVIEWER,
+    ]
 
 
 def test_orchestrator_records_repository_timeout_as_failed_task(tmp_path):
@@ -158,6 +185,124 @@ def test_orchestrator_records_agent_timeout_as_failed_task(tmp_path):
     assert result.status == TaskStatus.FAILED
     assert result.error.code == "task_timeout"
     assert result.error.details == {"stage": "analyst"}
+
+
+def test_orchestrator_reports_provider_failures_by_stage(tmp_path):
+    tasks, task, orchestrator, _, _ = create_orchestrator(
+        tmp_path,
+        [],
+    )
+
+    def provider_failure(prompt, repository):
+        raise LLMProviderError("Provider unavailable.")
+
+    orchestrator.analyst.analyze = provider_failure
+    orchestrator.run(task.task_id)
+
+    result = tasks.get_result(task.task_id)
+    assert result.status == TaskStatus.FAILED
+    assert result.error.code == "agent_provider_failed"
+    assert result.error.details == {"stage": "analyst"}
+
+
+def test_real_agents_complete_and_revise_a_task_with_injected_llm(tmp_path):
+    import json
+
+    from app.agents import AnalystAgent, DeveloperAgent, ReviewerAgent
+
+    responses = iter(
+        [
+            json.dumps(
+                {
+                    "task_summary": "Add a greeting",
+                    "repository_summary": "A small Python project.",
+                    "relevant_files": [{"path": "README.md", "reason": "Project overview."}],
+                    "implementation_plan": ["Update the greeting function."],
+                    "acceptance_criteria": ["The function returns a greeting."],
+                    "risks": [],
+                }
+            ),
+            json.dumps(
+                {
+                    "summary": "Added greeting.",
+                    "changes": [{"path": "app.py", "content": "def greet():\n    return 'hi'\n"}],
+                    "notes": [],
+                }
+            ),
+            json.dumps(
+                {
+                    "status": "changes_requested",
+                    "summary": "Add a test for the greeting.",
+                    "issues": [
+                        {
+                            "file": "app.py",
+                            "description": "No test covers the new function.",
+                            "severity": "minor",
+                        }
+                    ],
+                    "required_changes": ["Add a focused test."],
+                }
+            ),
+            json.dumps(
+                {
+                    "summary": "Added greeting and its test.",
+                    "changes": [
+                        {
+                            "path": "app.py",
+                            "content": "def greet():\n    return 'hi'\n",
+                        },
+                        {"path": "test_app.py", "content": "from app import greet\n"},
+                    ],
+                    "notes": [],
+                }
+            ),
+            json.dumps(
+                {
+                    "status": "approved",
+                    "summary": "The task requirements are addressed.",
+                    "issues": [],
+                    "required_changes": [],
+                }
+            ),
+        ]
+    )
+    prompts = []
+
+    class FakeLLM:
+        def complete(self, messages):
+            prompts.append(messages)
+            return next(responses)
+
+    database = Database(tmp_path / "real-agents.sqlite3")
+    database.initialize()
+    tasks = TaskRepository(database)
+    task = tasks.create("https://github.com/example/project", "Add a greeting")
+    developer = DeveloperAgent(FakeLLM())
+    shared_llm = FakeLLM()
+    orchestrator = TaskOrchestrator(
+        tasks=tasks,
+        repositories=FakeRepositoryClient(),
+        analyst=AnalystAgent(shared_llm),
+        developer=developer,
+        reviewer=ReviewerAgent(shared_llm),
+    )
+    orchestrator.run(task.task_id)
+
+    result = tasks.get_result(task.task_id)
+    assert result.status == TaskStatus.COMPLETED
+    assert result.analysis.relevant_files[0].content == "Example"
+    assert result.development.changed_files == ["app.py", "test_app.py"]
+    assert result.review.status == ReviewStatus.APPROVED
+    assert [run.agent for run in result.agent_runs] == [
+        AgentName.ANALYST,
+        AgentName.DEVELOPER,
+        AgentName.REVIEWER,
+        AgentName.DEVELOPER,
+        AgentName.REVIEWER,
+    ]
+    revision_payload = json.loads(prompts[3][1]["content"])
+    assert revision_payload["review_feedback"]["required_changes"] == ["Add a focused test."]
+    assert revision_payload["previous_development"]["changed_files"] == ["app.py"]
 
 
 def test_orchestrator_rejects_malformed_agent_results(tmp_path):

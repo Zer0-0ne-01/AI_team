@@ -1,12 +1,10 @@
 # Backend
 
-FastAPI backend for the Agent Team MVP. The current slice includes the shared
-agent contracts (B1), the FastAPI/SQLite foundation (B2), and the initial task
-API (B3): task creation and status/result retrieval. The API queues each task
-for the B4 orchestrator, which fetches the GitHub repository, runs the Analyst,
-Developer, and Reviewer interfaces in order, and persists each result.
-The agents are explicit stubs until their real implementations are connected;
-the stub reviewer therefore completes tasks with warnings.
+FastAPI backend for the Agent Team MVP. It provides the shared agent contracts
+(B1), FastAPI/SQLite foundation (B2), task API (B3), orchestration and bounded
+review/revision flow (B4), and real Analyst, Developer, and Reviewer agents
+(B5). The pipeline fetches a public GitHub repository, passes validated
+intermediate results between agents, and persists every agent run.
 
 ## Run locally
 
@@ -27,6 +25,13 @@ SQLite is stored at `data/agent_team.sqlite3` by default. Set `DATABASE_PATH`
 to change its location. Set `CORS_ORIGINS` to a comma-separated list to
 override the default Vite origins (`http://localhost:5173` and
 `http://127.0.0.1:5173`).
+
+Set `LLM_API_KEY` to enable agent requests. `LLM_PROVIDER` supports `openai`
+(default) and `anthropic`; optionally set `LLM_MODEL`, `LLM_BASE_URL`, and
+`LLM_TIMEOUT_SECONDS` (default `60`). Provider credentials are read from
+environment variables only. Without a configured key, submitted tasks end in
+`failed` with an `agent_provider_failed` result rather than returning stub
+output.
 
 ## API
 

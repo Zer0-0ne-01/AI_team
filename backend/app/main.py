@@ -7,10 +7,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.router import router
-from app.agents import StubAnalyst, StubDeveloper, StubReviewer
+from app.agents import AnalystAgent, DeveloperAgent, ReviewerAgent
 from app.config import Settings
 from app.database import Database
 from app.integrations.github import GitHubRepositoryClient
+from app.integrations.llm import LLMClient
 from app.repositories.tasks import TaskRepository
 from app.schemas import AgentError, ApiError
 from app.services.errors import AppError
@@ -31,12 +32,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application = FastAPI(title="Agent Team API", version="0.1.0", lifespan=lifespan)
     application.state.database = database
     application.state.tasks = TaskRepository(database)
+    llm = LLMClient(settings)
     application.state.orchestrator = TaskOrchestrator(
         tasks=application.state.tasks,
         repositories=GitHubRepositoryClient(),
-        analyst=StubAnalyst(),
-        developer=StubDeveloper(),
-        reviewer=StubReviewer(),
+        analyst=AnalystAgent(llm),
+        developer=DeveloperAgent(llm),
+        reviewer=ReviewerAgent(llm),
     )
     application.add_middleware(
         CORSMiddleware,
