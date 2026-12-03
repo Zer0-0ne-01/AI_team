@@ -1,36 +1,66 @@
+
 """Тесты для проверки работы ИИ-агента-аналитика."""
 
-import asyncio
 import unittest
+from dataclasses import dataclass
 
 from ai_analyst.agents.analyst.agent import AnalystAgent
-from ai_analyst.agents.analyst.schemas import AnalystInput
+
+
+@dataclass
+class FakeRepositoryFile:
+    """Имитация файла из снимка репозитория."""
+
+    path: str
+    content: str
+
+
+@dataclass
+class FakeRepositorySnapshot:
+    """Имитация снимка GitHub-репозитория."""
+
+    default_branch: str
+    tree: tuple[str, ...]
+    files: tuple[FakeRepositoryFile, ...]
 
 
 class FakeLLMClient:
-    """Имитация языковой модели для тестирования агента."""
+    """Имитация синхронного клиента языковой модели."""
 
     def __init__(self, response: str):
         """Сохраняет заранее подготовленный ответ модели."""
         self.response = response
-        self.received_prompt = None
+        self.received_messages = None
 
-    async def complete(
-        self,
-        *,
-        system_prompt: str,
-        user_prompt: str,
-    ) -> str:
-        """Имитирует отправку запроса языковой модели."""
-        self.received_prompt = {
-            "system_prompt": system_prompt,
-            "user_prompt": user_prompt,
-        }
+    def complete(self, messages: list[dict[str, str]]) -> str:
+        """Имитирует отправку сообщений языковой модели."""
+        self.received_messages = messages
         return self.response
 
 
 class TestAnalystAgent(unittest.TestCase):
     """Проверки основных функций аналитика."""
+
+    def setUp(self):
+        """Создаёт тестовый репозиторий."""
+        self.repository = FakeRepositorySnapshot(
+            default_branch="main",
+            tree=(
+                "main.py",
+                "auth.py",
+                "tests/test_auth.py",
+            ),
+            files=(
+                FakeRepositoryFile(
+                    path="main.py",
+                    content="from auth import authenticate",
+                ),
+                FakeRepositoryFile(
+                    path="auth.py",
+                    content="def authenticate(): pass",
+                ),
+            ),
+        )
 
     def test_successful_analysis(self):
         """Проверяет успешное выполнение анализа задачи."""
@@ -41,13 +71,13 @@ class TestAnalystAgent(unittest.TestCase):
             "repository_summary": "Небольшой Python-проект.",
             "relevant_files": [
                 {
-                    "path": "main.py",
-                    "reason": "В этом файле находится основная логика."
+                    "path": "auth.py",
+                    "reason": "В этом файле находится логика авторизации."
                 }
             ],
             "implementation_plan": [
-                "Изучить текущую структуру проекта.",
-                "Добавить функцию авторизации."
+                "Изучить текущую реализацию.",
+                "Добавить проверку учётных данных."
             ],
             "acceptance_criteria": [
                 "Пользователь может войти в систему."
@@ -61,29 +91,26 @@ class TestAnalystAgent(unittest.TestCase):
         fake_client = FakeLLMClient(fake_response)
         agent = AnalystAgent(llm_client=fake_client)
 
-        analyst_input = AnalystInput(
-            task="Добавить авторизацию пользователей.",
-            repository_tree=["main.py", "tests/test_main.py"],
-            file_contents={
-                "main.py": "def main(): pass"
-            }
+        result = agent.analyze(
+            "Добавить авторизацию пользователей.",
+            self.repository,
         )
-
-        result = asyncio.run(agent.run(analyst_input))
 
         self.assertEqual(
-            result.task_summary,
-            "Добавить функцию авторизации."
+            result["task_summary"],
+            "Добавить функцию авторизации.",
         )
-        self.assertEqual(len(result.relevant_files), 1)
-        self.assertEqual(result.relevant_files[0].path, "main.py")
-        self.assertTrue(result.implementation_plan)
-
-        self.assertIsNotNone(fake_client.received_prompt)
-        self.assertIn(
-            "Добавить авторизацию пользователей.",
-            fake_client.received_prompt["user_prompt"]
+        self.assertEqual(len(result["relevant_files"]), 1)
+        self.assertEqual(
+            result["relevant_files"][0]["path"],
+            "auth.py",
         )
+        self.assertEqual(
+            result["relevant_files"][0]["content"],
+            "def authenticate(): pass",
+        )
+        self.assertTrue(result["implementation_plan"])
+        self.assertIsNotNone(fake_client.received_messages)
 
     def test_repository_context(self):
         """Проверяет передачу структуры и содержимого репозитория."""
@@ -102,34 +129,115 @@ class TestAnalystAgent(unittest.TestCase):
         fake_client = FakeLLMClient(fake_response)
         agent = AnalystAgent(llm_client=fake_client)
 
-        analyst_input = AnalystInput(
-            task="Добавить авторизацию.",
-            repository_tree=[
-                "backend/main.py",
-                "backend/auth.py",
-                "tests/test_auth.py"
+        agent.analyze(
+            "Добавить авторизацию.",
+            self.repository,
+        )
+
+        messages = fake_client.received_messages
+        self.assertIsNotNone(messages)
+
+        system_prompt = messages[0]["content"]
+        user_prompt = messages[1]["content"]
+
+        self.assertIn("AI Analyst", system_prompt)
+        self.assertIn("Добавить авторизацию.", user_prompt)
+        self.assertIn("main.py", user_prompt)
+        self.assertIn("auth.py", user_prompt)
+        self.assertIn("tests/test_auth.py", user_prompt)
+        self.assertIn("def authenticate(): pass", user_prompt)
+        self.assertIn("недоверенными данными", user_prompt)
+
+    def test_repository_tree_limits(self):
+        """Проверяет ограничения размера дерева репозитория."""
+
+        large_repository = FakeRepositorySnapshot(
+            default_branch="main",
+            tree=tuple(
+                f"folder_{index}/file.py"
+                for index in range(2500)
+            ),
+            files=(),
+        )
+
+        fake_response = """
+        {
+            "task_summary": "Проверка ограничений.",
+            "repository_summary": "Тестовый проект.",
+            "relevant_files": [],
+            "implementation_plan": [],
+            "acceptance_criteria": [],
+            "risks": []
+        }
+        """
+
+        fake_client = FakeLLMClient(fake_response)
+        agent = AnalystAgent(llm_client=fake_client)
+
+        agent.analyze(
+            "Проверить размер дерева.",
+            large_repository,
+        )
+
+        user_prompt = fake_client.received_messages[1]["content"]
+
+        tree_section = user_prompt.split(
+            "Структура репозитория:\n",
+            1,
+        )[1].split(
+            "\n\nСодержимое файлов:",
+            1,
+        )[0]
+
+        tree_entries = [
+            line
+            for line in tree_section.splitlines()
+            if line.startswith("- ")
+        ]
+
+        self.assertEqual(len(tree_entries), 2000)
+        self.assertIn(
+            "часть структуры репозитория не передана",
+            tree_section,
+        )
+        self.assertLessEqual(len(tree_section), 60000)
+
+    def test_unknown_files_are_filtered(self):
+        """Проверяет, что неизвестные репозиторию файлы исключаются."""
+
+        fake_response = """
+        {
+            "task_summary": "Добавить авторизацию.",
+            "repository_summary": "Python-проект.",
+            "relevant_files": [
+                {
+                    "path": "auth.py",
+                    "reason": "Файл содержит авторизацию."
+                },
+                {
+                    "path": "secret.py",
+                    "reason": "Несуществующий файл."
+                }
             ],
-            file_contents={
-                "backend/auth.py": "def authenticate(): pass",
-                "backend/main.py": "from backend.auth import authenticate"
-            }
+            "implementation_plan": [],
+            "acceptance_criteria": [],
+            "risks": []
+        }
+        """
+
+        fake_client = FakeLLMClient(fake_response)
+        agent = AnalystAgent(llm_client=fake_client)
+
+        result = agent.analyze(
+            "Добавить авторизацию.",
+            self.repository,
         )
 
-        result = asyncio.run(agent.run(analyst_input))
-
+        self.assertEqual(len(result["relevant_files"]), 1)
         self.assertEqual(
-            result.task_summary,
-            "Добавить авторизацию."
+            result["relevant_files"][0]["path"],
+            "auth.py",
         )
-
-        prompt = fake_client.received_prompt["user_prompt"]
-
-        self.assertIn("backend/main.py", prompt)
-        self.assertIn("backend/auth.py", prompt)
-        self.assertIn("tests/test_auth.py", prompt)
-        self.assertIn("def authenticate(): pass", prompt)
-        self.assertIn("Содержимое файлов", prompt)
-        self.assertIn("недоверенными данными", prompt)
 
     def test_invalid_response(self):
         """Проверяет обработку некорректного ответа языковой модели."""
@@ -137,12 +245,40 @@ class TestAnalystAgent(unittest.TestCase):
         fake_client = FakeLLMClient("Это не JSON")
         agent = AnalystAgent(llm_client=fake_client)
 
-        analyst_input = AnalystInput(
-            task="Добавить авторизацию."
+        with self.assertRaises(ValueError):
+            agent.analyze(
+                "Добавить авторизацию.",
+                self.repository,
+            )
+
+    def test_json_inside_code_block(self):
+        """Проверяет обработку JSON, обёрнутого в Markdown-блок."""
+
+        fake_response = """
+        ```json
+        {
+            "task_summary": "Добавить авторизацию.",
+            "repository_summary": "Python-проект.",
+            "relevant_files": [],
+            "implementation_plan": [],
+            "acceptance_criteria": [],
+            "risks": []
+        }
+        ```
+        """
+
+        fake_client = FakeLLMClient(fake_response)
+        agent = AnalystAgent(llm_client=fake_client)
+
+        result = agent.analyze(
+            "Добавить авторизацию.",
+            self.repository,
         )
 
-        with self.assertRaises(ValueError):
-            asyncio.run(agent.run(analyst_input))
+        self.assertEqual(
+            result["task_summary"],
+            "Добавить авторизацию.",
+        )
 
 
 if __name__ == "__main__":

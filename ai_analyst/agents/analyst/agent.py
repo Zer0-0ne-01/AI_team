@@ -1,44 +1,106 @@
 
-
 """Основная логика ИИ-агента-аналитика."""
 
-import json
-from typing import Protocol
+import re
+from typing import Protocol, Sequence
 
 from ai_analyst.agents.analyst.prompts import ANALYST_SYSTEM_PROMPT
 from ai_analyst.agents.analyst.schemas import AnalystInput, AnalysisResult
 
-class LLMClient(Protocol):
-    """Интерфейс клиента для взаимодействия с языковой моделью."""
 
-    async def complete(
-        self,
-        *,
-        system_prompt: str,
-        user_prompt: str,
-    ) -> str:
-        """Отправляет запрос языковой модели и возвращает её ответ."""
+MAX_ANALYST_TREE_ENTRIES = 2000
+MAX_ANALYST_TREE_CHARS = 60000
+
+
+class LLMClient(Protocol):
+    """Интерфейс общего клиента языковой модели."""
+
+    def complete(self, messages: Sequence[dict[str, str]]) -> str:
+        """Отправляет сообщения языковой модели и возвращает ответ."""
         ...
+
+
+class RepositoryFileLike(Protocol):
+    """Интерфейс файла из снимка репозитория."""
+
+    path: str
+    content: str
+
+
+class RepositorySnapshotLike(Protocol):
+    """Интерфейс снимка GitHub-репозитория."""
+
+    default_branch: str
+    tree: Sequence[str]
+    files: Sequence[RepositoryFileLike]
 
 
 class AnalystAgent:
     """Агент для анализа задач и структуры программных репозиториев."""
 
     def __init__(self, llm_client: LLMClient):
-        """Создаёт аналитика и сохраняет клиент языковой модели."""
+        """Создаёт аналитика и сохраняет общий клиент языковой модели."""
         self.llm_client = llm_client
 
-    async def run(self, analyst_input: AnalystInput) -> AnalysisResult:
-        """Анализирует задачу и репозиторий, возвращая структурированный результат."""
+    def analyze(
+        self,
+        prompt: str,
+        repository: RepositorySnapshotLike,
+    ) -> dict[str, object]:
+        """Анализирует задачу и возвращает результат для Backend."""
 
+        analyst_input = self._build_analyst_input(prompt, repository)
         user_prompt = self._build_user_prompt(analyst_input)
 
-        response = await self.llm_client.complete(
-            system_prompt=ANALYST_SYSTEM_PROMPT,
-            user_prompt=user_prompt,
+        response = self.llm_client.complete(
+            [
+                {
+                    "role": "system",
+                    "content": ANALYST_SYSTEM_PROMPT,
+                },
+                {
+                    "role": "user",
+                    "content": user_prompt,
+                },
+            ]
         )
 
-        return self._parse_response(response)
+        result = self._parse_response(response)
+
+        available_paths = set(repository.tree)
+        file_contents = {
+            file.path: file.content
+            for file in repository.files
+        }
+
+        result_data = result.model_dump(mode="json")
+        result_data["relevant_files"] = [
+            {
+                "path": item.path,
+                "reason": item.reason,
+                "content": file_contents.get(item.path),
+            }
+            for item in result.relevant_files
+            if item.path in available_paths
+        ]
+
+        return result_data
+
+    def _build_analyst_input(
+        self,
+        prompt: str,
+        repository: RepositorySnapshotLike,
+    ) -> AnalystInput:
+        """Преобразует снимок репозитория в формат входных данных аналитика."""
+
+        return AnalystInput(
+            task=prompt,
+            repository_tree=list(repository.tree),
+            file_contents={
+                file.path: file.content
+                for file in repository.files
+            },
+        )
 
     def _build_repository_context(
         self,
@@ -49,10 +111,24 @@ class AnalystAgent:
         tree = analyst_input.repository_tree
 
         if tree:
-            tree_text = "\n".join(
-                f"- {path.replace(chr(92), '/')}"
-                for path in sorted(tree)
-            )
+            tree_entries = []
+
+            for path in sorted(tree)[:MAX_ANALYST_TREE_ENTRIES]:
+                entry = f"- {path.replace(chr(92), '/')}"
+
+                current_text = "\n".join(tree_entries + [entry])
+
+                if len(current_text) > MAX_ANALYST_TREE_CHARS:
+                    break
+
+                tree_entries.append(entry)
+
+            tree_text = "\n".join(tree_entries)
+
+            if len(tree_entries) < len(tree):
+                tree_text += (
+                    "\n... (часть структуры репозитория не передана)"
+                )
         else:
             tree_text = "Структура репозитория не передана."
 
@@ -96,10 +172,15 @@ class AnalystAgent:
     def _parse_response(self, response: str) -> AnalysisResult:
         """Проверяет ответ языковой модели и преобразует его в AnalysisResult."""
 
-        try:
-            return AnalysisResult.model_validate_json(response)
-        except ValueError as error:
-            raise ValueError(
-                "Не удалось преобразовать ответ аналитика в модель AnalysisResult. "
-                "Проверь формат ответа языковой модели."
-            ) from error
+        response = response.strip()
+
+        fenced_response = re.fullmatch(
+            r"```(?:json)?\s*(.*?)\s*```",
+            response,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+
+        if fenced_response:
+            response = fenced_response.group(1)
+
+        return AnalysisResult.model_validate_json(response)
