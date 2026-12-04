@@ -46,6 +46,12 @@ def test_analyst_receives_search_context_and_preserves_source_links():
         "url": "https://docs.example/api",
         "snippet": "API usage",
     }]
+    system_prompt = llm.messages[0][0]["content"]
+    assert "implementation_plan (array of strings)" in system_prompt
+    assert (
+        '"relevant_files":[{"path":"src/example.py","reason":"Contains the relevant logic"}]'
+        in system_prompt
+    )
     assert result.technical_sources[0].url == "https://docs.example/api"
 
 
