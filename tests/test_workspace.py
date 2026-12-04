@@ -19,6 +19,19 @@ def test_init_patch_diff_and_cleanup(tmp_path) -> None:
     assert not workspace.root.exists()
 
 
+def test_workspace_reads_current_files_and_tracks_additions_and_deletions(tmp_path) -> None:
+    workspace = Workspace("task-files", str(tmp_path))
+    workspace.init_from_snapshot(RepoSnapshot(files={"src/old.py": "old\n", "keep.txt": "keep\n"}))
+    workspace.apply_patch("src/new.py", "new\n")
+    workspace.delete_file("src/old.py")
+
+    assert workspace.read_files() == {"keep.txt": "keep\n", "src/new.py": "new\n"}
+    assert workspace.list_changed_files() == ["src/new.py", "src/old.py"]
+    diff = workspace.get_diff()
+    assert "--- /dev/null\n+++ b/src/new.py" in diff
+    assert "--- a/src/old.py\n+++ /dev/null" in diff
+
+
 def test_apply_unified_diff(tmp_path) -> None:
     workspace = Workspace("task-2", str(tmp_path))
     workspace.init_from_snapshot(RepoSnapshot(files={"a.txt": "one\ntwo\n"}))

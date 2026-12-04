@@ -56,6 +56,25 @@ class Workspace:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8", newline="")
 
+    def delete_file(self, path: str) -> None:
+        """Delete a repository-relative file from the modified worktree."""
+        target = self._safe_path(self.modified_dir, path)
+        if not target.is_file():
+            raise WorkspaceError(f"Cannot delete missing file: {path}")
+        target.unlink()
+        parent = target.parent
+        while parent != self.modified_dir and parent.exists() and not any(parent.iterdir()):
+            parent.rmdir()
+            parent = parent.parent
+
+    def read_files(self) -> dict[str, str]:
+        """Read the current modified worktree for an agent revision."""
+        return {
+            path.relative_to(self.modified_dir).as_posix(): path.read_text(encoding="utf-8")
+            for path in self.modified_dir.rglob("*")
+            if path.is_file()
+        }
+
     def apply_unified_diff(self, patch: str) -> None:
         """Apply a unified diff atomically after validating all target paths."""
         if not isinstance(patch, str):
@@ -104,9 +123,13 @@ class Workspace:
         for relpath in changed:
             old_path = self._safe_path(self.original_dir, relpath)
             new_path = self._safe_path(self.modified_dir, relpath)
-            old = old_path.read_text(encoding="utf-8").splitlines(keepends=True) if old_path.is_file() else []
-            new = new_path.read_text(encoding="utf-8").splitlines(keepends=True) if new_path.is_file() else []
-            chunks.extend(difflib.unified_diff(old, new, fromfile=f"a/{relpath}", tofile=f"b/{relpath}"))
+            old_exists = old_path.is_file()
+            new_exists = new_path.is_file()
+            old = old_path.read_text(encoding="utf-8").splitlines(keepends=True) if old_exists else []
+            new = new_path.read_text(encoding="utf-8").splitlines(keepends=True) if new_exists else []
+            fromfile = f"a/{relpath}" if old_exists else "/dev/null"
+            tofile = f"b/{relpath}" if new_exists else "/dev/null"
+            chunks.extend(difflib.unified_diff(old, new, fromfile=fromfile, tofile=tofile))
         return "".join(chunks)
 
     def list_changed_files(self) -> list[str]:

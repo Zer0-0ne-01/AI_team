@@ -16,3 +16,25 @@ def test_provider_error_returns_empty_without_raising(monkeypatch: pytest.Monkey
         raise httpx.ConnectError("offline")
     monkeypatch.setattr(httpx, "get", fail)
     assert search("python", settings=Settings(search_provider="duckduckgo")) == []
+
+
+def test_duckduckgo_results_keep_source_links(monkeypatch: pytest.MonkeyPatch) -> None:
+    request = httpx.Request("GET", "https://api.duckduckgo.com/")
+    response = httpx.Response(
+        200,
+        json={
+            "AbstractURL": "https://docs.example/python",
+            "Heading": "Python docs",
+            "AbstractText": "Reference documentation",
+            "RelatedTopics": [{"Text": "Language guide", "FirstURL": "https://guide.example/"}],
+        },
+        request=request,
+    )
+    monkeypatch.setattr(httpx, "get", lambda *args, **kwargs: response)
+
+    results = search("python documentation", settings=Settings(search_provider="duckduckgo"))
+
+    assert [(item.title, item.url) for item in results] == [
+        ("Python docs", "https://docs.example/python"),
+        ("Language guide", "https://guide.example/"),
+    ]

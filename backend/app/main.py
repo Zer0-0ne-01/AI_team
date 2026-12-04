@@ -1,6 +1,9 @@
 import logging
+from functools import partial
 from contextlib import asynccontextmanager
 
+from ai_team.config import Settings as InfrastructureSettings
+from ai_team.infra.search import search
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -33,10 +36,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.database = database
     application.state.tasks = TaskRepository(database)
     llm = LLMClient(settings)
+    search_settings = InfrastructureSettings(
+        search_provider=settings.search_provider,
+        tavily_api_key=settings.tavily_api_key,
+    )
     application.state.orchestrator = TaskOrchestrator(
         tasks=application.state.tasks,
-        repositories=GitHubRepositoryClient(),
-        analyst=AnalystAgent(llm),
+        repositories=GitHubRepositoryClient(token=settings.github_token),
+        analyst=AnalystAgent(llm, searcher=partial(search, settings=search_settings)),
         developer=DeveloperAgent(llm),
         reviewer=ReviewerAgent(llm),
     )

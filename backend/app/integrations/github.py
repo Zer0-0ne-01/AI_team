@@ -34,12 +34,14 @@ class GitHubRepositoryClient:
         max_file_count: int = 12,
         max_file_bytes: int = 64 * 1024,
         max_total_file_bytes: int = 256 * 1024,
+        token: str | None = None,
     ) -> None:
         self.timeout_seconds = timeout_seconds
         self.max_tree_entries = max_tree_entries
         self.max_file_count = max_file_count
         self.max_file_bytes = max_file_bytes
         self.max_total_file_bytes = max_total_file_bytes
+        self.token = token
 
     def fetch(self, repository_url: str) -> RepositorySnapshot:
         owner, repository = self._repository_parts(repository_url)
@@ -111,13 +113,13 @@ class GitHubRepositoryClient:
         return RepositorySnapshot(default_branch=default_branch, tree=tree, files=tuple(files))
 
     def _get_json(self, url: str) -> dict[str, object]:
-        request = Request(
-            url,
-            headers={
-                "Accept": "application/vnd.github+json",
-                "User-Agent": "AI-Team-MVP",
-            },
-        )
+        headers = {
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "AI-Team-MVP",
+        }
+        if self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
+        request = Request(url, headers=headers)
         try:
             with urlopen(request, timeout=self.timeout_seconds) as response:
                 body = response.read(8 * 1024 * 1024 + 1)

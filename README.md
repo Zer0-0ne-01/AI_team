@@ -33,33 +33,47 @@ pnpm dev
 
 ## Integration layer
 
-Python integration layer for the Agent Team MVP. The documented flow supports public GitHub repositories, bounded source context, isolated local workspaces and unified diffs; repository code is treated as untrusted input and is never run by these adapters.
+Agent Team MVP: a React/Vite frontend and FastAPI backend that analyzes a public GitHub repository, proposes isolated code changes, and returns a review and unified diff. Repository code is treated as untrusted input and is never executed.
 
 ## Requirements
 
 - Python 3.11+
 - Optional provider credentials configured only through environment variables
 
-## Installation
+## Configuration
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -e ".[test]"
 Copy-Item .env.example .env
 ```
 
-Set `GITHUB_TOKEN` if desired to use authenticated GitHub API rate limits. Configure `LLM_PROVIDER` (`stub`, `openai`, or `anthropic`), `LLM_API_KEY`, and optional `LLM_MODEL`/`LLM_BASE_URL`. Search supports `SEARCH_PROVIDER=none|duckduckgo|tavily`; Tavily requires `TAVILY_API_KEY`. The default `.env.example` selects offline-friendly `stub` and `none` providers.
+Set `LLM_API_KEY` and select `LLM_PROVIDER=openai` or `anthropic` before submitting tasks. The MVP uses this one shared model configuration for all agents. `LLM_MODEL`, `LLM_BASE_URL`, and `LLM_TIMEOUT_SECONDS` are optional. `.env.example` also lists reserved per-agent overrides; they are not read by the MVP backend yet. `GITHUB_TOKEN` is optional and raises the GitHub API rate limit. Search is disabled by default; enable `SEARCH_PROVIDER=duckduckgo` or `tavily` (Tavily requires `TAVILY_API_KEY`). The standalone infrastructure package also has a deterministic `stub` provider for local adapter tests; the backend task pipeline requires a real provider.
+
+## Run locally
+
+```powershell
+# Terminal 1: backend
+Set-Location backend
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements-dev.txt
+uvicorn app.main:app --reload
+```
+
+In a second terminal:
+
+```powershell
+Set-Location frontend
+npm install --no-package-lock
+npm run dev
+```
+
+Open the Vite URL (normally `http://localhost:5173`). During development, Vite proxies `/api` requests to `http://127.0.0.1:8000`. For a separate production API host, set `VITE_API_URL` at build time.
+
+The demo scenario uses the public `https://github.com/octocat/Hello-World` repository and the request: “Add a CONTRIBUTING.md file with a brief contribution guide.” The app only returns a diff; it never pushes changes to GitHub.
 
 ## Tests
 
-```powershell
-pytest
-```
-
-Network-dependent tests should be marked `@pytest.mark.integration`; the default pytest configuration excludes that marker.
-
-## Usage
+From `backend`, run `python -m pytest`. From the repository root, run `python -m pytest tests ai_analyst/agents/analyst/tests` and `python -m unittest discover -s "AI Developer\tests" -p test_agent.py`. From `frontend`, run `npm test` and `npm run build`.
 
 ```python
 from ai_team.infra.github_validator import validate_github_url

@@ -1,7 +1,11 @@
 import logging
 import socket
+import tempfile
+from pathlib import Path
 from typing import TypeVar
 
+from ai_team.agents.contracts import RepoSnapshot
+from ai_team.infra.workspace import Workspace
 from pydantic import BaseModel, ValidationError
 
 from app.agents import AgentResponseError, Analyst, Developer, Reviewer
@@ -31,15 +35,20 @@ class TaskOrchestrator:
         analyst: Analyst,
         developer: Developer,
         reviewer: Reviewer,
+        workspace_base_dir: str | Path | None = None,
     ) -> None:
         self.tasks = tasks
         self.repositories = repositories
         self.analyst = analyst
         self.developer = developer
         self.reviewer = reviewer
+        self.workspace_base_dir = Path(
+            workspace_base_dir or Path(tempfile.gettempdir()) / "ai-team-workspaces"
+        )
 
     def run(self, task_id: str) -> None:
         stage = "loading_task"
+        workspace: Workspace | None = None
         try:
             task = self.tasks.get(task_id)
             if task is None:
@@ -57,6 +66,10 @@ class TaskOrchestrator:
                 len(repository.files),
                 len(repository.tree),
             )
+            workspace = Workspace(task_id, str(self.workspace_base_dir))
+            workspace.init_from_snapshot(
+                RepoSnapshot(files={file.path: file.content for file in repository.files})
+            )
 
             analysis = None
             if AgentName.ANALYST in task.agents:
@@ -70,7 +83,14 @@ class TaskOrchestrator:
                 stage = AgentName.DEVELOPER.value
                 self.tasks.transition(task_id, TaskStatus.DEVELOPING)
                 development = self._validate_result(
-                    self.developer.develop(task.prompt, analysis, repository, None, None),
+                    self.developer.develop(
+                        task.prompt,
+                        analysis,
+                        repository,
+                        None,
+                        None,
+                        workspace=workspace,
+                    ),
                     DevelopmentResult,
                 )
                 self.tasks.record_agent_run(task_id, AgentName.DEVELOPER, 0, development)
@@ -126,6 +146,7 @@ class TaskOrchestrator:
                         repository,
                         review,
                         development,
+                        workspace=workspace,
                     ),
                     DevelopmentResult,
                 )
@@ -185,6 +206,12 @@ class TaskOrchestrator:
                     details={"stage": stage},
                 ),
             )
+        finally:
+            if workspace is not None:
+                try:
+                    workspace.cleanup()
+                except OSError:
+                    logger.exception("Could not clean workspace for task %s", task_id)
 
     def _fail(self, task_id: str, error: AgentError) -> None:
         try:
