@@ -58,30 +58,26 @@ class TaskOrchestrator:
                 len(repository.tree),
             )
 
-            stage = AgentName.ANALYST.value
-            logger.info("Running %s for task %s", stage, task_id)
-            self.tasks.transition(task_id, TaskStatus.ANALYZING)
-            analysis = self._validate_result(
-                self.analyst.analyze(task.prompt, repository),
-                AnalysisResult,
-            )
-            self.tasks.record_agent_run(task_id, AgentName.ANALYST, 0, analysis)
-            logger.info("Completed %s for task %s", stage, task_id)
+            analysis = None
+            if AgentName.ANALYST in task.agents:
+                stage = AgentName.ANALYST.value
+                self.tasks.transition(task_id, TaskStatus.ANALYZING)
+                analysis = self._validate_result(self.analyst.analyze(task.prompt, repository), AnalysisResult)
+                self.tasks.record_agent_run(task_id, AgentName.ANALYST, 0, analysis)
 
-            stage = AgentName.DEVELOPER.value
-            logger.info("Running %s for task %s", stage, task_id)
-            self.tasks.transition(task_id, TaskStatus.DEVELOPING)
-            development = self._validate_result(
-                self.developer.develop(task.prompt, analysis, repository, None, None),
-                DevelopmentResult,
-            )
-            self.tasks.record_agent_run(task_id, AgentName.DEVELOPER, 0, development)
-            logger.info(
-                "Completed %s for task %s: %d changed files",
-                stage,
-                task_id,
-                len(development.changed_files),
-            )
+            development = None
+            if AgentName.DEVELOPER in task.agents:
+                stage = AgentName.DEVELOPER.value
+                self.tasks.transition(task_id, TaskStatus.DEVELOPING)
+                development = self._validate_result(
+                    self.developer.develop(task.prompt, analysis, repository, None, None),
+                    DevelopmentResult,
+                )
+                self.tasks.record_agent_run(task_id, AgentName.DEVELOPER, 0, development)
+
+            if AgentName.REVIEWER not in task.agents:
+                self.tasks.transition(task_id, TaskStatus.COMPLETED)
+                return
 
             previous_review: ReviewResult | None = None
             for review_iteration in range(MAX_REVISION_ITERATIONS + 1):
@@ -93,17 +89,18 @@ class TaskOrchestrator:
                     review_iteration,
                 )
                 self.tasks.transition(task_id, TaskStatus.REVIEWING)
-                review = self._validate_result(
-                    self.reviewer.review(task.prompt, analysis, development, previous_review),
-                    ReviewResult,
-                )
+                if development is None:
+                    response = self.reviewer.review_repository(task.prompt, repository, analysis)
+                else:
+                    response = self.reviewer.review(task.prompt, analysis, development, previous_review)
+                review = self._validate_result(response, ReviewResult)
                 self.tasks.record_agent_run(task_id, AgentName.REVIEWER, review_iteration, review)
 
                 if review.status == ReviewStatus.APPROVED:
                     self.tasks.transition(task_id, TaskStatus.COMPLETED)
                     logger.info("Task %s completed after approved review", task_id)
                     return
-                if review.status == ReviewStatus.REJECTED or review_iteration == MAX_REVISION_ITERATIONS:
+                if development is None or review.status == ReviewStatus.REJECTED or review_iteration == MAX_REVISION_ITERATIONS:
                     self.tasks.transition(task_id, TaskStatus.COMPLETED_WITH_WARNINGS)
                     logger.warning(
                         "Task %s completed with warnings after review status %s at iteration %d",

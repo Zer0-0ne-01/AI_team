@@ -25,6 +25,7 @@ class Database:
 
     def initialize(self) -> None:
         with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS tasks (
@@ -45,6 +46,10 @@ class Database:
                 )
                 """
             )
+            columns = {row["name"] for row in connection.execute("PRAGMA table_info(tasks)")}
+            if "agents" not in columns:
+                connection.execute("""ALTER TABLE tasks ADD COLUMN agents TEXT NOT NULL
+                    DEFAULT '["analyst","developer","reviewer"]'""")
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS task_agent_runs (

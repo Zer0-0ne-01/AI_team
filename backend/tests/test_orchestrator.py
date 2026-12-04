@@ -71,6 +71,46 @@ class FakeReviewer:
             ),
         )
 
+    def review_repository(self, prompt, repository, analysis):
+        assert repository.files
+        return ReviewResult(status=next(self.statuses), summary="Reviewed existing files.")
+
+
+def test_only_selected_agents_run(tmp_path):
+    from itertools import combinations
+
+    for size in (1, 2, 3):
+        for team in combinations(AgentName, size):
+            tasks, _, orchestrator, _, _ = create_orchestrator(tmp_path, [ReviewStatus.APPROVED])
+            task = tasks.create("https://github.com/example/project", "Review code", list(team))
+            orchestrator.run(task.task_id)
+            result = tasks.get_result(task.task_id)
+            assert result.status == TaskStatus.COMPLETED
+            assert [run.agent for run in result.agent_runs] == list(team)
+
+
+def test_standalone_reviewer_receives_repository_files_and_stops_after_findings(tmp_path):
+    import json
+
+    from app.agents import ReviewerAgent
+
+    class ReviewClient:
+        def complete(self, messages):
+            payload = json.loads(messages[-1]["content"])
+            assert payload["task"] == "Review docs"
+            assert payload["files"] == {"README.md": "Example"}
+            assert payload["analysis"] is None
+            return '{"status":"changes_requested","summary":"Document installation."}'
+
+    tasks, _, orchestrator, _, _ = create_orchestrator(tmp_path, [])
+    orchestrator.reviewer = ReviewerAgent(ReviewClient())
+    task = tasks.create("https://github.com/example/project", "Review docs", [AgentName.REVIEWER])
+    orchestrator.run(task.task_id)
+    result = tasks.get_result(task.task_id)
+    assert result.status == TaskStatus.COMPLETED_WITH_WARNINGS
+    assert result.analysis is None and result.development is None
+    assert [run.agent for run in result.agent_runs] == [AgentName.REVIEWER]
+
 
 def create_orchestrator(tmp_path, statuses, repository_error=None):
     database = Database(tmp_path / "tasks.sqlite3")

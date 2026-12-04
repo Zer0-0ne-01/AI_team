@@ -8,7 +8,7 @@ class TaskService:
         self.repository = repository
 
     def create(self, payload: TaskCreateRequest) -> TaskResponse:
-        return self.repository.create(payload.repository_url, payload.prompt)
+        return self.repository.create(payload.repository_url, payload.prompt, payload.agents)
 
     def get(self, task_id: str) -> TaskResponse:
         task = self.repository.get(task_id)

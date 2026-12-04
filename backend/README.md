@@ -36,7 +36,9 @@ output.
 ## API
 
 - `GET /api/health` checks the API and SQLite connection.
-- `POST /api/tasks` validates a public GitHub HTTPS URL and task prompt, saves
+- `POST /api/tasks` accepts a public GitHub HTTPS URL, a task prompt and an optional
+  `agents` array with one to three distinct values from `analyst`, `developer` and
+  `reviewer`. Omitting the array selects all three. The endpoint saves
   the task, queues orchestration, and returns its ID and initial `created`
   status (`202 Accepted`).
 - `GET /api/tasks/{task_id}` returns the task and current status.
@@ -47,8 +49,12 @@ output.
 Errors use the `{"error": {"code": "...", "message": "...", "details": ...}}`
 shape. Tests run with `python -m pytest`.
 
-Task status transitions follow the pipeline:
+The default three-role team follows this pipeline:
 `created → fetching_repository → analyzing → developing → reviewing`.
 Review can finish as `completed`, `completed_with_warnings`, or `failed`, or
 enter `revision → developing` for up to two correction cycles; any active
 stage can fail. Terminal statuses cannot transition further.
+
+Tasks skip roles that were not selected. A standalone reviewer inspects the
+existing repository files. A review without a developer ends with its verdict
+and findings. Only teams with both a developer and a reviewer can enter revision.

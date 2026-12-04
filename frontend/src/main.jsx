@@ -1,216 +1,196 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { createTask, getTask, getResult } from './api.js'
-import TaskResult from './TaskResult.jsx'
+import { createTask } from './api.js'
+import { demoTask } from './demo.js'
+import { Icon } from './Icons.jsx'
+import RepositoryAdvice from './RepositoryAdvice.jsx'
+import { repositoryPath } from './repositoryAdvice.js'
+import Sidebar from './Sidebar.jsx'
+import TaskView from './TaskView.jsx'
+import { agents, allAgents } from './workflow.js'
 import './style.css'
 
-const agents = [
-  { name: 'Analyst', initials: 'AN', detail: 'Изучает репозиторий и составляет план' },
-  { name: 'Developer', initials: 'DV', detail: 'Готовит изменения в коде' },
-  { name: 'Reviewer', initials: 'RV', detail: 'Проверяет изменения и критерии приёмки' },
-]
+const initialRepos = ['https://github.com/pallets/flask', 'https://github.com/pypa/sampleproject']
+const storageKey = 'repograph.workspace.v1'
 
-const stages = [
-  { label: 'Задача создана', states: ['Ожидает', 'Ожидает', 'Ожидает'] },
-  { label: 'Получение репозитория', states: ['Ожидает', 'Ожидает', 'Ожидает'] },
-  { label: 'Анализ репозитория', states: ['В работе', 'Ожидает', 'Ожидает'] },
-  { label: 'Подготовка изменений', states: ['Готово', 'В работе', 'Ожидает'] },
-  { label: 'Проверка изменений', states: ['Готово', 'Готово', 'В работе'] },
-  { label: 'Исправление замечаний', states: ['Готово', 'В работе', 'Нужны правки'] },
-  { label: 'Задача завершена', states: ['Готово', 'Готово', 'Готово'] },
-  { label: 'Задача завершена с замечаниями', states: ['Готово', 'Готово', 'Есть замечания'] },
-  { label: 'Выполнение прервано', states: [] },
-]
-const statusNames = ['created', 'fetching_repository', 'analyzing', 'developing', 'reviewing',
-  'revision', 'completed', 'completed_with_warnings', 'failed']
-const stagesByStatus = new Map(statusNames.map((name, index) => [name, stages[index]]))
-const completed = new Set(['completed', 'completed_with_warnings'])
-
-const repositoryPattern = /^https:\/\/github\.com\/[a-z\d][a-z\d-]*\/[a-z\d_.-]+\/?$/i
+function readWorkspace() {
+  try {
+    const data = JSON.parse(localStorage.getItem(storageKey))
+    const repositories = data.repositories.filter(url => typeof url === 'string' && repositoryPath(url))
+    const history = data.history.filter(item => item && typeof item.id === 'string' &&
+      typeof item.prompt === 'string' && repositoryPath(item.repository_url) &&
+      Array.isArray(item.agents) && item.agents.length && item.agents.every(id => allAgents.includes(id)))
+    return { repositories: repositories.length ? repositories : initialRepos, history,
+      url: repositories.includes(data.url) ? data.url : repositories[0] ?? initialRepos[0],
+      task: history.find(item => item.id === data.taskId) ?? null }
+  } catch {
+    return { repositories: initialRepos, history: [], url: initialRepos[0], task: null }
+  }
+}
 
 function App() {
-  const [task, setTask] = useState(null)
-  const [snapshot, setSnapshot] = useState(null)
-  const [result, setResult] = useState(null)
-  const [requestError, setRequestError] = useState('')
-  const [submitting, setSubmitting] = useState(false)
-  const [retry, setRetry] = useState(0)
-  const [errors, setErrors] = useState({})
+  const [saved] = useState(readWorkspace)
+  const [repositories, setRepositories] = useState(saved.repositories)
+  const [url, setUrl] = useState(saved.url)
+  const [history, setHistory] = useState(saved.history)
+  const [task, setTask] = useState(saved.task)
+  const [members, setMembers] = useState(allAgents)
+  const [prompt, setPrompt] = useState('')
+  const [error, setError] = useState('')
+  const [invalid, setInvalid] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [menu, setMenu] = useState(false)
+  const textarea = useRef(null)
+  const toggle = useRef(null)
   const heading = useRef(null)
-  const status = snapshot?.status
-  const finished = completed.has(status)
-  const failed = status === 'failed'
-  const stage = stagesByStatus.get(status)
-  const screen = finished ? 'Результат задачи' : task ? 'Выполнение задачи' : 'Новая задача'
+  const activeUrl = task?.demo ? '' : task?.repository_url ?? url
+  const path = repositoryPath(activeUrl)
 
   useEffect(() => {
-    heading.current.focus()
-  }, [screen])
+    try { localStorage.setItem(storageKey, JSON.stringify({ repositories, url, history, taskId: task?.id })) }
+    catch { /* Storage is optional in private browsing. */ }
+  }, [repositories, url, history, task])
 
   useEffect(() => {
-    if (!task) return
-    const controller = new AbortController()
-    const { signal } = controller
-    let timer
-
-    async function poll() {
-      try {
-        const current = await getTask(task.id, signal)
-        if (signal.aborted) return
-        setSnapshot(current)
-        if (completed.has(current.status)) {
-          const output = await getResult(task.id, signal)
-          if (!signal.aborted) setResult(output)
-        } else if (current.status !== 'failed') {
-          timer = setTimeout(poll, 1500)
-        }
-      } catch (error) {
-        if (!signal.aborted) setRequestError(error.message)
-      }
+    if (!menu) return
+    document.querySelector('.new-task')?.focus()
+    const mobile = window.matchMedia('(max-width: 860px)')
+    const resize = () => { if (!mobile.matches) setMenu(false) }
+    const dismiss = event => {
+      if (event.key === 'Escape') { setMenu(false); requestAnimationFrame(() => toggle.current.focus()) }
     }
-
-    poll()
+    document.addEventListener('keydown', dismiss)
+    mobile.addEventListener('change', resize)
     return () => {
-      controller.abort()
-      clearTimeout(timer)
+      document.removeEventListener('keydown', dismiss)
+      mobile.removeEventListener('change', resize)
     }
-  }, [task, retry])
+  }, [menu])
+
+  function newTask() {
+    setTask(null)
+    setError('')
+    setInvalid(false)
+    setPrompt('')
+    setMembers(allAgents)
+    setMenu(false)
+    requestAnimationFrame(() => textarea.current?.focus())
+  }
+
+  function pickRepository(address) {
+    setRepositories(current => current.includes(address) ? current : [address, ...current])
+    setUrl(address)
+    setTask(null)
+    setMenu(false)
+    setError('')
+    setInvalid(false)
+    requestAnimationFrame(() => heading.current?.focus())
+  }
+
+  function toggleAgent(id) {
+    setMembers(current => current.includes(id)
+      ? current.filter(member => member !== id)
+      : allAgents.filter(member => member === id || current.includes(member)))
+    setError('')
+  }
 
   async function submit(event) {
     event.preventDefault()
-    if (submitting) return
-    const form = event.currentTarget
-    const repositoryUrl = form.elements.repository_url.value.trim()
-    const prompt = form.elements.prompt.value.trim()
-    const nextErrors = {}
-
-    if (!repositoryPattern.test(repositoryUrl) || /\/\.{1,2}\/?$/.test(repositoryUrl)) {
-      nextErrors.repository_url = 'Введите ссылку вида https://github.com/owner/repository.'
-    }
-    if (!prompt) nextErrors.prompt = 'Опишите, что нужно изменить в репозитории.'
-
-    setErrors(nextErrors)
-    const firstInvalid = Object.keys(nextErrors)[0]
-    if (firstInvalid) {
-      form.elements[firstInvalid].focus()
+    if (busy) return
+    if (!members.length) { setError('Выберите хотя бы одного агента.'); return }
+    if (!prompt.trim()) {
+      setInvalid(true)
+      setError('Опишите, что нужно сделать в репозитории.')
+      textarea.current.focus()
       return
     }
-
-    setSubmitting(true)
-    setRequestError('')
-    const input = { repository_url: repositoryUrl, prompt }
+    setBusy(true)
+    setError('')
+    const input = { repository_url: url, prompt: prompt.trim(), agents: members }
     try {
       const created = await createTask(input)
-      setSnapshot(created)
-      setTask({ ...input, id: created.task_id })
-    } catch (error) {
-      setRequestError(error.message)
-    } finally {
-      setSubmitting(false)
-    }
+      const next = { ...input, id: String(created.task_id), status: created.status }
+      setHistory(current => [next, ...current.filter(item => item.id !== next.id)].slice(0, 12))
+      setTask(next)
+      setPrompt('')
+    } catch (reason) { setError(reason.message) }
+    finally { setBusy(false) }
   }
 
-  function reset() {
-    setTask(null)
-    setSnapshot(null)
-    setResult(null)
-    setRequestError('')
+  function openTask(item) {
+    setTask(item)
+    if (!item.demo) setUrl(item.repository_url)
+    setMenu(false)
+    setError('')
   }
 
-  function clearError(event) {
-    const { name } = event.target
-    setErrors(current => ({ ...current, [name]: undefined }))
-  }
-
-  return (
-    <>
+  return <div className={'app-shell' + (menu ? ' menu-open' : '')}>
+    <Sidebar repositories={repositories} activeUrl={activeUrl} history={history} task={task} busy={busy}
+      onNew={newTask} onRepository={pickRepository} onTask={openTask} onDemo={() => openTask(demoTask)} />
+    {menu && <button className="menu-backdrop" aria-label="Закрыть меню" onClick={() => {
+      setMenu(false); requestAnimationFrame(() => toggle.current.focus())
+    }} />}
+    <div className="main-column" inert={menu}>
       <header className="topbar">
-        <div className="brand"><span className="brand-mark" aria-hidden="true">AT</span> Agent Team</div>
+        <button className="mobile-toggle" ref={toggle} aria-label="Меню репозиториев" aria-controls="navigation"
+          aria-expanded={menu} onClick={() => setMenu(value => !value)}><Icon name="menu" /></button>
+        <div className="breadcrumbs"><Icon name="branch" /><span>Проекты</span><span aria-hidden="true">/</span>
+          <span>{task?.demo ? 'Учебный пример' : path}</span>
+        </div>
+        {activeUrl && <a className="repo-link" href={activeUrl} target="_blank" rel="noreferrer">
+          <span>GitHub</span><Icon name="external" />
+        </a>}
       </header>
-      <main>
-        <div className="intro">
-          <div className="intro-copy">
-            <h1 tabIndex="-1" ref={heading}>{screen}</h1>
-            {!task && <p>Укажите публичный репозиторий GitHub и опишите изменение.</p>}
+      <main className="workspace">
+        {task ? <TaskView key={task.id} task={task} onNew={newTask} /> : <>
+          <div className="intro">
+            <span className="eyebrow">Новая задача</span>
+            <h1 ref={heading} tabIndex="-1">Работа с репозиторием</h1>
+            <p className="intro-copy">Выберите, кто составит план, подготовит изменения или проверит код.</p>
           </div>
-          <div className="signal" aria-hidden="true">
-            <span /><span /><span />
-          </div>
-        </div>
-        <div className="workspace">
-          <section className="panel" aria-labelledby="task-heading">
-            {task ? (
-              <>
-                <h2 id="task-heading">Запрос</h2>
-                <p className="repository">{task.repository_url}</p>
-                <p className="description">{task.prompt}</p>
-                <div className="progress-card">
-                  <p role="status">{stage?.label ?? 'Ожидаем статус задачи'}</p>
-                  <small>Задача {task.id}</small>
-                  {!finished && !failed && !requestError && <progress aria-label="Задача выполняется" />}
-                </div>
-                {requestError && (
-                  <>
-                    <p className="error" role="alert">{requestError}</p>
-                    <button className="secondary" onClick={() => {
-                      setRequestError('')
-                      setRetry(current => current + 1)
-                    }}>Обновить статус</button>
-                  </>
-                )}
-                {failed && <p className="error" role="alert">{snapshot.error_message || 'Сервер не смог выполнить задачу.'}</p>}
-                {finished && !result && !requestError && <p role="status">Загружаем результат…</p>}
-                {result && <TaskResult result={result} />}
-                <button className="secondary" onClick={reset}>К новой задаче</button>
-              </>
-            ) : (
-              <>
-                <h2 id="task-heading">Параметры задачи</h2>
-                <form noValidate onSubmit={submit} onInput={clearError}>
-                  <div className="field">
-                    <label htmlFor="repository_url">GitHub-репозиторий</label>
-                    <input id="repository_url" name="repository_url" type="url" required
-                      placeholder="https://github.com/owner/repository"
-                      aria-invalid={Boolean(errors.repository_url)}
-                      aria-describedby={errors.repository_url ? 'repository-error' : undefined} />
-                    {errors.repository_url && <small className="error" id="repository-error" role="alert">{errors.repository_url}</small>}
-                  </div>
-                  <div className="field">
-                    <label htmlFor="prompt">Описание задачи</label>
-                    <textarea id="prompt" name="prompt" rows="5" required
-                      placeholder="Например, добавь функцию вычисления среднего значения и покрой её тестами."
-                      aria-invalid={Boolean(errors.prompt)}
-                      aria-describedby={errors.prompt ? 'prompt-error' : undefined} />
-                    {errors.prompt && <small className="error" id="prompt-error" role="alert">{errors.prompt}</small>}
-                  </div>
-                  {requestError && <p className="error" role="alert">{requestError}</p>}
-                  <button type="submit" disabled={submitting}>{submitting ? 'Создаём задачу…' : 'Запустить задачу'}</button>
-                </form>
-              </>
-            )}
+          <section className="team-section" aria-labelledby="team-heading">
+            <div className="section-heading"><h2 id="team-heading">Состав команды</h2>
+              <span className="selection-count" aria-live="polite">Выбрано {members.length} из 3</span>
+            </div>
+            <div className="agent-grid">{agents.map(agent => (
+              <button type="button" className="agent-card" key={agent.id} aria-pressed={members.includes(agent.id)}
+                disabled={busy} onClick={() => toggleAgent(agent.id)}>
+                <span className={'agent-art ' + agent.id} aria-hidden="true">
+                  <Icon className="agent-glyph" name={agent.id} /><span className="selection-mark" />
+                </span>
+                <span className="agent-copy"><strong>{agent.name}</strong><small>{agent.detail}</small></span>
+              </button>
+            ))}</div>
           </section>
-          <aside className="panel" aria-labelledby="team-heading">
-            <h2 id="team-heading">Маршрут задачи</h2>
-            <ol className="agents">
-              {agents.map((agent, index) => {
-                const status = task ? stage?.states[index] : null
-                return (
-                  <li className="agent" key={agent.name}>
-                    <span className="agent-mark" aria-hidden="true">{agent.initials}</span>
-                    <div className="agent-info">
-                      <strong>{agent.name}</strong>
-                      <small>{agent.detail}</small>
-                      {status && <span className="status" data-active={status === 'В работе'}>{status}</span>}
-                    </div>
-                  </li>
-                )
-              })}
-            </ol>
-          </aside>
-        </div>
+          <form className="composer" onSubmit={submit} noValidate>
+            <div className="section-heading"><label htmlFor="prompt">Описание задачи</label>
+              <button className="prompt-example" type="button" disabled={busy} onClick={() => {
+                setPrompt('Проверь, как в README описан запуск тестов. Предложи недостающие команды и покажи изменения в diff.')
+                setInvalid(false); setError(''); textarea.current.focus()
+              }}>Пример запроса</button>
+            </div>
+            <div className="composer-field">
+              <textarea ref={textarea} id="prompt" name="prompt" rows={3} required maxLength={10000} disabled={busy}
+                placeholder="Что нужно изменить или проверить?" value={prompt}
+                aria-invalid={invalid} aria-describedby={error ? 'task-error' : undefined}
+                onChange={event => { setPrompt(event.target.value); setError(''); setInvalid(false) }}
+                onKeyDown={event => {
+                  if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+                    event.preventDefault(); event.currentTarget.form.requestSubmit()
+                  }
+                }} />
+              <div className="composer-actions">
+                <span className="composer-hint"><Icon name="book" />{path}</span>
+                <button className="primary" type="submit" disabled={busy}>{busy ? 'Создаём задачу…' : 'Запустить задачу'}</button>
+              </div>
+            </div>
+            {error && <p className="error" id="task-error" role="alert">{error}</p>}
+          </form>
+        </>}
+        {activeUrl && <RepositoryAdvice url={activeUrl} />}
       </main>
-    </>
-  )
+    </div>
+  </div>
 }
 
 createRoot(document.getElementById('root')).render(<App />)
