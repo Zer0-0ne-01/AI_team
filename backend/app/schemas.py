@@ -60,6 +60,12 @@ class RelevantFile(StrictModel):
     content: str | None = None
 
 
+class TechnicalSource(StrictModel):
+    title: str
+    url: str
+    snippet: str = ""
+
+
 class AnalysisResult(StrictModel):
     task_summary: str
     repository_summary: str
@@ -67,6 +73,7 @@ class AnalysisResult(StrictModel):
     implementation_plan: list[str] = Field(default_factory=list)
     acceptance_criteria: list[str] = Field(default_factory=list)
     risks: list[str] = Field(default_factory=list)
+    technical_sources: list[TechnicalSource] = Field(default_factory=list)
 
 
 class DevelopmentResult(StrictModel):

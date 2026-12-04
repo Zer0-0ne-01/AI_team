@@ -56,3 +56,17 @@ def test_github_client_rejects_non_github_urls():
         assert error.code == "invalid_repository_url"
     else:
         raise AssertionError("Expected repository URL validation to fail")
+
+
+def test_github_client_sends_optional_token():
+    client = GitHubRepositoryClient(token="test-token")
+    captured = []
+
+    def fake_urlopen(request, timeout):
+        captured.append(request)
+        return json_response({"default_branch": "main"})
+
+    with patch("app.integrations.github.urlopen", side_effect=fake_urlopen):
+        client._get_json("https://api.github.com/repos/example/project")
+
+    assert captured[0].get_header("Authorization") == "Bearer test-token"

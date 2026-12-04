@@ -41,7 +41,16 @@ class FakeDeveloper:
         self.previous_reviews = []
         self.previous_developments = []
 
-    def develop(self, prompt, analysis, repository, previous_review, previous_development=None):
+    def develop(
+        self,
+        prompt,
+        analysis,
+        repository,
+        previous_review,
+        previous_development=None,
+        *,
+        workspace,
+    ):
         self.previous_reviews.append(previous_review)
         self.previous_developments.append(previous_development)
         return DevelopmentResult(summary="Implementation", changed_files=["app.py"], diff="diff")
