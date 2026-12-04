@@ -26,9 +26,9 @@ class TaskStatus(str, Enum):
 
 ALLOWED_TASK_TRANSITIONS: dict[TaskStatus, frozenset[TaskStatus]] = {
     TaskStatus.CREATED: frozenset({TaskStatus.FETCHING_REPOSITORY, TaskStatus.FAILED}),
-    TaskStatus.FETCHING_REPOSITORY: frozenset({TaskStatus.ANALYZING, TaskStatus.FAILED}),
-    TaskStatus.ANALYZING: frozenset({TaskStatus.DEVELOPING, TaskStatus.FAILED}),
-    TaskStatus.DEVELOPING: frozenset({TaskStatus.REVIEWING, TaskStatus.FAILED}),
+    TaskStatus.FETCHING_REPOSITORY: frozenset({TaskStatus.ANALYZING, TaskStatus.DEVELOPING, TaskStatus.REVIEWING, TaskStatus.FAILED}),
+    TaskStatus.ANALYZING: frozenset({TaskStatus.DEVELOPING, TaskStatus.REVIEWING, TaskStatus.COMPLETED, TaskStatus.FAILED}),
+    TaskStatus.DEVELOPING: frozenset({TaskStatus.REVIEWING, TaskStatus.COMPLETED, TaskStatus.FAILED}),
     TaskStatus.REVIEWING: frozenset({
         TaskStatus.REVISION,
         TaskStatus.COMPLETED,
@@ -115,6 +115,14 @@ class ApiError(StrictModel):
 class TaskCreateRequest(StrictModel):
     repository_url: str = Field(min_length=1, max_length=2048)
     prompt: str = Field(min_length=1, max_length=10000)
+    agents: list[AgentName] = Field(default_factory=lambda: list(AgentName), min_length=1, max_length=3)
+
+    @field_validator("agents")
+    @classmethod
+    def validate_agents(cls, value: list[AgentName]) -> list[AgentName]:
+        if len(set(value)) != len(value):
+            raise ValueError("Selected agents must be unique")
+        return [agent for agent in AgentName if agent in value]
 
     @field_validator("repository_url")
     @classmethod
@@ -157,6 +165,7 @@ class TaskCreateRequest(StrictModel):
 
 class TaskResponse(StrictModel):
     task_id: str
+    agents: list[AgentName] = Field(default_factory=lambda: list(AgentName))
     repository_url: str
     prompt: str
     status: TaskStatus
@@ -167,6 +176,7 @@ class TaskResponse(StrictModel):
 
 class TaskResultResponse(StrictModel):
     task_id: str
+    agents: list[AgentName] = Field(default_factory=lambda: list(AgentName))
     status: TaskStatus
     analysis: AnalysisResult | None = None
     development: DevelopmentResult | None = None

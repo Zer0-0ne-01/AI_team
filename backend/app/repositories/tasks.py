@@ -1,3 +1,4 @@
+import json
 import sqlite3
 from datetime import datetime, timezone
 from typing import TypeVar
@@ -29,19 +30,22 @@ class TaskRepository:
     def __init__(self, database: Database) -> None:
         self.database = database
 
-    def create(self, repository_url: str, prompt: str) -> TaskResponse:
+    def create(self, repository_url: str, prompt: str, agents: list[AgentName] | None = None) -> TaskResponse:
+        if agents is None:
+            agents = list(AgentName)
         task_id = str(uuid4())
         now = datetime.now(timezone.utc)
         with self.database.connect() as connection:
             connection.execute(
                 """
-                INSERT INTO tasks (id, repository_url, prompt, status, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO tasks (id, repository_url, prompt, status, created_at, updated_at, agents)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                (task_id, repository_url, prompt, TaskStatus.CREATED.value, now.isoformat(), now.isoformat()),
+                (task_id, repository_url, prompt, TaskStatus.CREATED.value, now.isoformat(), now.isoformat(), json.dumps(agents)),
             )
         return TaskResponse(
             task_id=task_id,
+            agents=agents,
             repository_url=repository_url,
             prompt=prompt,
             status=TaskStatus.CREATED,
@@ -76,9 +80,10 @@ class TaskRepository:
             TaskStatus.COMPLETED_WITH_WARNINGS,
             TaskStatus.FAILED,
         }:
-            return TaskResultResponse(task_id=task_id, status=task.status)
+            return TaskResultResponse(task_id=task_id, status=task.status, agents=task.agents)
         return TaskResultResponse(
             task_id=task_id,
+            agents=task.agents,
             status=task.status,
             analysis=self._parse_result(row["analysis_result"], AnalysisResult),
             development=self._parse_result(row["development_result"], DevelopmentResult),
@@ -170,6 +175,7 @@ class TaskRepository:
     def _task_from_row(row: sqlite3.Row) -> TaskResponse:
         return TaskResponse(
             task_id=row["id"],
+            agents=json.loads(row["agents"]),
             repository_url=row["repository_url"],
             prompt=row["prompt"],
             status=TaskStatus(row["status"]),

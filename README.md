@@ -1,4 +1,37 @@
-# AI_team
+# Репограф
+
+Рабочее пространство для задач в публичных GitHub-репозиториях. Analyst составляет план, Developer готовит diff, Reviewer проверяет код. Для задачи можно выбрать любой состав из этих трёх ролей.
+
+## Локальный запуск
+
+Из корня проекта в PowerShell запустите сервер.
+
+```powershell
+cd backend
+python -m venv .venv
+.\.venv\Scripts\python -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python -m uvicorn app.main:app
+```
+
+Для обработки реальных задач задайте `LLM_API_KEY` в окружении сервера до запуска. Поддерживаемые параметры провайдера описаны в [настройках сервера](backend/README.md).
+
+В другом терминале из корня проекта запустите сайт.
+
+```powershell
+cd frontend
+pnpm install --frozen-lockfile
+pnpm dev
+```
+
+Откройте [локальное рабочее пространство](http://127.0.0.1:5173). Vite передаёт запросы к API на порт 8000. При отдельном размещении клиента укажите адрес сервера в `VITE_API_URL` перед сборкой.
+
+Кнопка «Демонстрация» воспроизводит подготовленный пример из кейса, включая возврат к разработчику и итоговый diff. Для него достаточно запустить интерфейс.
+
+## Проверки
+
+В каталоге `backend` выполните `.\.venv\Scripts\python -m pytest`. В `frontend` команды `pnpm test` и `pnpm build` проверяют компоненты и сборку. Для браузерных сценариев выполните `pnpm exec playwright install chromium` и `pnpm test:browser`. В Windows с установленным Edge можно задать `$env:PLAYWRIGHT_CHANNEL = 'msedge'` вместо установки Chromium.
+
+## Integration layer
 
 Python integration layer for the Agent Team MVP. The documented flow supports public GitHub repositories, bounded source context, isolated local workspaces and unified diffs; repository code is treated as untrusted input and is never run by these adapters.
 

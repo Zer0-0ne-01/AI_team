@@ -97,3 +97,30 @@ def test_task_status_contract_restricts_transitions():
     assert TaskStatus.REVIEWING.can_transition_to(TaskStatus.COMPLETED)
     assert TaskStatus.REVISION.can_transition_to(TaskStatus.DEVELOPING)
     assert not TaskStatus.COMPLETED.can_transition_to(TaskStatus.FAILED)
+
+
+def test_team_selection_is_validated_and_persisted(tmp_path):
+    payload = {"repository_url": "https://github.com/example/project", "prompt": "Review this function"}
+    with make_client(tmp_path) as client:
+        for invalid in [[], ["unknown"], ["analyst", "analyst"]]:
+            assert client.post("/api/tasks", json={**payload, "agents": invalid}).status_code == 422
+        response = client.post("/api/tasks", json={**payload, "agents": ["reviewer"]})
+        assert response.status_code == 202
+        task = client.get("/api/tasks/" + response.json()["task_id"]).json()
+        assert task["agents"] == ["reviewer"]
+
+
+def test_existing_tasks_keep_the_full_team_after_migration(tmp_path):
+    from app.database import Database
+    from app.repositories.tasks import TaskRepository
+    from app.schemas import AgentName
+
+    database = Database(tmp_path / "old.sqlite3")
+    database.initialize()
+    tasks = TaskRepository(database)
+    original = tasks.create("https://github.com/example/project", "Check tests")
+    with database.connect() as connection:
+        connection.execute("ALTER TABLE tasks DROP COLUMN agents")
+    database.initialize()
+    database.initialize()
+    assert tasks.get(original.task_id).agents == list(AgentName)
